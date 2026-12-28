@@ -1,0 +1,74 @@
+name: Build Workout APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack Android project zip
+        id: unpack
+        run: |
+          FOUND_DIR=""
+          rm -rf _workout_src && mkdir -p _workout_src
+          for z in *.zip; do
+            [ -e "$z" ] || continue
+            TMP_DIR="_workout_src/tmp"
+            rm -rf "$TMP_DIR" && mkdir -p "$TMP_DIR"
+            unzip -oq "$z" -d "$TMP_DIR"
+            if [ -f "$TMP_DIR/android/app/build.gradle.kts" ] && [ -f "$TMP_DIR/android/settings.gradle.kts" ] && [ -f "$TMP_DIR/android/gradle/libs.versions.toml" ]; then
+              FOUND_DIR="$TMP_DIR/android"
+              break
+            elif [ -f "$TMP_DIR/app/build.gradle.kts" ] && [ -f "$TMP_DIR/settings.gradle.kts" ] && [ -f "$TMP_DIR/gradle/libs.versions.toml" ]; then
+              FOUND_DIR="$TMP_DIR"
+              break
+            fi
+          done
+          if [ -z "$FOUND_DIR" ]; then
+            echo "Android project wali .zip file root par nahi mili!"
+            ls -la
+            exit 1
+          fi
+          echo "dir=$FOUND_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download Gradle 8.11.1
+        run: |
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o /tmp/gradle.zip
+          rm -rf /tmp/gradle-8.11.1
+          unzip -oq /tmp/gradle.zip -d /tmp
+          echo "/tmp/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+
+      - name: Ensure Android SDK 35 & Build Tools
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            set +o pipefail
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+            set -o pipefail
+          fi
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.unpack.outputs.dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: workout-debug-apk
+          path: ${{ steps.unpack.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          archive: false
